@@ -1,0 +1,17 @@
+# Local environment
+.env
+
+# Go build output
+/test2api
+/test2api.exe
+*.test
+*.out
+
+# Coverage
+coverage.*
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
