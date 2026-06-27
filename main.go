@@ -40,11 +40,14 @@ type chatMessage struct {
 }
 
 type completionRequest struct {
-	Model    string        `json:"model"`
-	Prompt   any           `json:"prompt"`
-	Input    any           `json:"input"`
-	Messages []chatMessage `json:"messages"`
-	Stream   bool          `json:"stream"`
+	Model            string        `json:"model"`
+	Prompt           any           `json:"prompt"`
+	Input            any           `json:"input"`
+	Messages         []chatMessage `json:"messages"`
+	Stream           bool          `json:"stream"`
+	MaxTokens        int           `json:"max_tokens"`
+	MaxOutputTokens  int           `json:"max_output_tokens"`
+	MaxCompletionTok int           `json:"max_completion_tokens"`
 }
 
 type config struct {
@@ -96,7 +99,6 @@ func main() {
 	mux.HandleFunc("/completions", s.completions)
 	mux.HandleFunc("/v1/responses", s.responses)
 	mux.HandleFunc("/responses", s.responses)
-	mux.HandleFunc("/test", s.test)
 
 	log.Printf("test2api listening on %s", cfg.Addr)
 	log.Fatal(http.ListenAndServe(cfg.Addr, logRequest(mux)))
@@ -221,23 +223,12 @@ func (s *server) root(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, anyMap{
 		"name":      "test2api",
-		"endpoints": []string{"/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/responses", "/test", "/health"},
+		"endpoints": []string{"/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/responses", "/health"},
 	})
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, anyMap{"ok": true})
-}
-
-func (s *server) test(w http.ResponseWriter, r *http.Request) {
-	tokens := intFromQuery(r, "tokens", s.cfg.DefaultTokens)
-	tokens = clamp(tokens, 1, s.cfg.MaxTokens)
-	tokens = s.jitterTokens(tokens)
-	writeJSON(w, http.StatusOK, anyMap{
-		"model":  s.cfg.DefaultModel,
-		"tokens": tokens,
-		"text":   s.randomText(tokens),
-	})
 }
 
 func (s *server) models(w http.ResponseWriter, r *http.Request) {
@@ -391,31 +382,39 @@ func (s *server) modelName(model string) string {
 
 func (s *server) tokenCount(req completionRequest) int {
 	settings := parseContentSettings(req)
-	value := firstPositive(settings.Int("tokens"), settings.Int("token_count"))
-	if value == 0 {
-		value = s.cfg.DefaultTokens
-	}
-	return s.jitterTokens(clamp(value, 1, s.cfg.MaxTokens))
+	target := firstPositive(
+		settings.Int("tokens"),
+		s.cfg.DefaultTokens,
+	)
+	maxValue := firstPositive(
+		req.MaxOutputTokens,
+		req.MaxCompletionTok,
+		req.MaxTokens,
+		s.cfg.MaxTokens,
+	)
+	target = clamp(target, 1, maxValue)
+	return s.jitterTokens(clamp(target, 1, s.cfg.MaxTokens), maxValue)
 }
 
 func (s *server) tokenSpeed(req completionRequest) float64 {
 	settings := parseContentSettings(req)
 	return firstPositiveFloat(
-		settings.Float("tokens_per_second"),
 		settings.Float("tps"),
-		settings.Float("speed"),
 		s.cfg.DefaultTPS,
 	)
 }
 
-func (s *server) jitterTokens(target int) int {
+func (s *server) jitterTokens(target int, maxTokens int) int {
 	if target <= 1 {
 		return 1
 	}
+	if maxTokens <= 0 {
+		maxTokens = s.cfg.MaxTokens
+	}
 
 	delta := int(math.Ceil(float64(target) * tokenJitterRatio))
-	minValue := clamp(target-delta, 1, s.cfg.MaxTokens)
-	maxValue := clamp(target+delta, 1, s.cfg.MaxTokens)
+	minValue := clamp(target-delta, 1, maxTokens)
+	maxValue := clamp(target+delta, 1, maxTokens)
 	if maxValue <= minValue {
 		return minValue
 	}
@@ -798,14 +797,6 @@ func parseQuantity(raw string) (int, bool) {
 		return 0, false
 	}
 	return int(number * multiplier), true
-}
-
-func intFromQuery(r *http.Request, key string, fallback int) int {
-	value, ok := parseQuantity(r.URL.Query().Get(key))
-	if !ok || value <= 0 {
-		return fallback
-	}
-	return value
 }
 
 func clamp(value, minValue, maxValue int) int {

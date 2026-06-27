@@ -36,14 +36,23 @@ DEFAULT_TPS=0
 - `POST /v1/chat/completions`
 - `POST /v1/completions`
 - `POST /v1/responses`
-- `GET /test`
 - `GET /health`
 
 Short aliases without `/v1` are also supported.
 
 ## Request Controls
 
-Test controls are read from user content only:
+Output token target priority:
+
+1. User content: `tokens`
+2. `DEFAULT_TOKENS`
+
+Max token limit priority:
+
+1. Standard API fields: `max_output_tokens`, `max_completion_tokens`, `max_tokens`
+2. `MAX_TOKENS`
+
+User content controls are read from:
 
 - Chat Completions: `messages[].content` where `role=user`
 - Completions: `prompt`
@@ -52,15 +61,11 @@ Test controls are read from user content only:
 Supported `key=value` controls:
 
 - `tokens=100`
-- `token_count=100`
 - `tokens=10k`
 - `tokens=1m`
 - `tps=5`
-- `speed=5`
-- `tokens_per_second=5`
 
-`tokens` and `token_count` are target values. Actual output length randomly
-varies within 5%.
+`tokens` is a target value. Actual output length randomly varies within 5%.
 
 Example:
 

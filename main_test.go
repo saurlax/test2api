@@ -16,19 +16,16 @@ func TestParseContentSettings(t *testing.T) {
 			{Role: "user", Content: "tokens=12 tps=3.5 hello"},
 		},
 		Input: []any{
-			map[string]any{"type": "input_text", "text": "speed=8"},
+			map[string]any{"type": "input_text", "text": "tokens=14"},
 		},
 	}
 
 	settings := parseContentSettings(req)
-	if got := settings.Int("tokens"); got != 12 {
-		t.Fatalf("tokens = %d, want 12", got)
+	if got := settings.Int("tokens"); got != 14 {
+		t.Fatalf("tokens = %d, want 14", got)
 	}
 	if got := settings.Float("tps"); got != 3.5 {
 		t.Fatalf("tps = %v, want 3.5", got)
-	}
-	if got := settings.Float("speed"); got != 8 {
-		t.Fatalf("speed = %v, want 8", got)
 	}
 }
 
@@ -52,7 +49,7 @@ func TestParseQuantitySupportsSuffixes(t *testing.T) {
 	}
 }
 
-func TestChatCompletionsUsesContentTokensAndIgnoresMaxTokens(t *testing.T) {
+func TestChatCompletionsContentTokensOverrideMaxTokens(t *testing.T) {
 	s := newTestServer()
 	body := `{
 		"model": "relay-model",
@@ -77,7 +74,7 @@ func TestChatCompletionsUsesContentTokensAndIgnoresMaxTokens(t *testing.T) {
 	}
 }
 
-func TestResponsesUsesInputTokensAndIgnoresMaxOutputTokens(t *testing.T) {
+func TestResponsesInputTokensOverrideMaxOutputTokens(t *testing.T) {
 	s := newTestServer()
 	body := `{
 		"model": "response-model",
@@ -102,6 +99,70 @@ func TestResponsesUsesInputTokensAndIgnoresMaxOutputTokens(t *testing.T) {
 	}
 }
 
+func TestChatCompletionsUsesDefaultTokensWhenContentOmitsTokens(t *testing.T) {
+	s := newTestServer()
+	s.cfg.DefaultTokens = 40
+	body := `{
+		"model": "relay-model",
+		"max_tokens": 80,
+		"messages": [{"role": "user", "content": "hello"}]
+	}`
+
+	resp := postJSON(t, s.chatCompletions, "/v1/chat/completions", body)
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var decoded map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+		t.Fatal(err)
+	}
+
+	assertUsageTokensInRange(t, decoded, 38, 42)
+}
+
+func TestResponsesMaxOutputTokensCapsDefaultTokens(t *testing.T) {
+	s := newTestServer()
+	s.cfg.DefaultTokens = 100
+	body := `{
+		"model": "response-model",
+		"max_output_tokens": 30,
+		"input": "hello"
+	}`
+
+	resp := postJSON(t, s.responses, "/v1/responses", body)
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var decoded map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+		t.Fatal(err)
+	}
+
+	assertUsageTokensInRange(t, decoded, 28, 30)
+}
+
+func TestStandardMaxTokensCapsContentTokens(t *testing.T) {
+	s := newTestServer()
+
+	got := s.tokenCount(completionRequest{Input: "tokens=100 hello", MaxTokens: 20})
+	if got < 19 || got > 20 {
+		t.Fatalf("standard max token cap = %d, want 19..20", got)
+	}
+}
+
+func TestContentMaxTokensDoesNotCapContentTokens(t *testing.T) {
+	s := newTestServer()
+
+	got := s.tokenCount(completionRequest{Input: "tokens=100 max_tokens=20 hello"})
+	if got < 95 || got > 105 {
+		t.Fatalf("content max token cap = %d, want 95..105", got)
+	}
+}
+
 func TestTokenCountFallsBackToDefaultAndClamps(t *testing.T) {
 	s := newTestServer()
 	s.cfg.DefaultTokens = 5
@@ -121,7 +182,7 @@ func TestTokenCountFallsBackToDefaultAndClamps(t *testing.T) {
 func TestJitterTokensStaysWithinFivePercent(t *testing.T) {
 	s := newTestServer()
 	for range 100 {
-		got := s.jitterTokens(1000)
+		got := s.jitterTokens(1000, s.cfg.MaxTokens)
 		if got < 950 || got > 1050 {
 			t.Fatalf("jittered token count = %d, want 950..1050", got)
 		}
