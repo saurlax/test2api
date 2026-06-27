@@ -24,12 +24,17 @@ const (
 	fallbackDefaultModel  = "test"
 	fallbackDefaultTokens = 128
 	fallbackMaxTokens     = 1000000
+	wordsFile             = "words.txt"
 	tokenJitterRatio      = 0.05
 )
 
-var words = []string{
-	"test", "token", "mock", "response", "stream", "model", "random", "output",
-	"compatible", "completion", "message", "data", "fast", "simple", "go", "api",
+var fallbackCorpus = []string{
+	"The dashboard shows a steady increase in active sessions and completed tasks.",
+	"Users can review the latest activity, compare results, and continue their workflow.",
+	"The service returns placeholder content that feels closer to a normal assistant reply.",
+	"Teams often use sample text to validate layouts, streaming behavior, and response timing.",
+	"Each response is generated from a small local corpus so tests remain predictable enough.",
+	"Clear mock data helps developers inspect clients, proxies, and integrations without surprises.",
 }
 
 type anyMap map[string]any
@@ -59,9 +64,10 @@ type config struct {
 }
 
 type server struct {
-	cfg config
-	mu  sync.Mutex
-	rng *mathrand.Rand
+	cfg    config
+	corpus []string
+	mu     sync.Mutex
+	rng    *mathrand.Rand
 }
 
 func main() {
@@ -87,7 +93,16 @@ func main() {
 	flag.Parse()
 	cfg.Addr = *addr
 
-	s := &server{cfg: cfg, rng: mathrand.New(mathrand.NewSource(time.Now().UnixNano()))}
+	corpus, err := loadCorpus(wordsFile)
+	if err != nil {
+		log.Printf("warning: failed to load %s: %v", wordsFile, err)
+	}
+
+	s := &server{
+		cfg:    cfg,
+		corpus: corpus,
+		rng:    mathrand.New(mathrand.NewSource(time.Now().UnixNano())),
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.root)
 	mux.HandleFunc("/health", s.health)
@@ -133,6 +148,34 @@ func floatEnv(key string, fallback float64) float64 {
 		return fallback
 	}
 	return value
+}
+
+func loadCorpus(path string) ([]string, error) {
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return fallbackCorpus, nil
+	}
+	if err != nil {
+		return fallbackCorpus, err
+	}
+	defer file.Close()
+
+	var corpus []string
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		corpus = append(corpus, line)
+	}
+	if err := scanner.Err(); err != nil {
+		return fallbackCorpus, err
+	}
+	if len(corpus) == 0 {
+		return fallbackCorpus, nil
+	}
+	return corpus, nil
 }
 
 func loadDotEnv(path string) error {
@@ -701,10 +744,19 @@ func (s *server) randomText(tokens int) string {
 			b.WriteByte(' ')
 		}
 		s.mu.Lock()
-		b.WriteString(words[s.rng.Intn(len(words))])
+		line := s.corpus[s.rng.Intn(len(s.corpus))]
 		s.mu.Unlock()
+		b.WriteString(wordAt(line, i))
 	}
 	return b.String()
+}
+
+func wordAt(line string, index int) string {
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return "placeholder"
+	}
+	return words[index%len(words)]
 }
 
 func responseEnvelope(id, model string, createdAt int64, outputText string, tokens int, status string) anyMap {

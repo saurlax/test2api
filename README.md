@@ -29,6 +29,7 @@ DEFAULT_TPS=0
 ```
 
 `DEFAULT_TPS=0` means unlimited streaming speed.
+Generated placeholder output is assembled from `words.txt`.
 
 ## Endpoints
 

@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -201,6 +203,28 @@ func TestTokenSpeedUsesContentThenDefault(t *testing.T) {
 	}
 }
 
+func TestLoadCorpusAndRandomTextUseLocalWords(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "words.txt")
+	if err := os.WriteFile(path, []byte("alpha beta gamma\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	corpus, err := loadCorpus(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServer()
+	s.corpus = corpus
+
+	text := s.randomText(4)
+	for _, word := range strings.Fields(text) {
+		if word != "alpha" && word != "beta" && word != "gamma" {
+			t.Fatalf("unexpected generated word %q in %q", word, text)
+		}
+	}
+}
+
 func newTestServer() *server {
 	return &server{
 		cfg: config{
@@ -210,7 +234,8 @@ func newTestServer() *server {
 			MaxTokens:     1000000,
 			DefaultTPS:    0,
 		},
-		rng: rand.New(rand.NewSource(1)),
+		corpus: fallbackCorpus,
+		rng:    rand.New(rand.NewSource(1)),
 	}
 }
 
